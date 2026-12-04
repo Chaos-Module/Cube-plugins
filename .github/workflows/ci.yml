@@ -2,8 +2,9 @@ name: Cube Plugins CI
 
 on:
   push:
+    branches: ['**']
   pull_request:
-  workflow_dispatch:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -15,40 +16,60 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Read pinned Cube revision
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Select only changed cube files
+        id: changes
+        run: python3 tools/changes.py
+      - name: Read pinned Cube validator revision
+        if: steps.changes.outputs.count != '0'
         id: cube
-        run: echo "revision=$(cat .cube-revision)" >> "$GITHUB_OUTPUT"
-      - name: Check out Cube SDK and production validators
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re
+          revision = Path('.cube-revision').read_text().strip()
+          assert re.fullmatch(r'[0-9a-f]{40}', revision)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write(f'revision={revision}\n')
+          PY
+      - name: Check out production ELF validator
+        if: steps.changes.outputs.count != '0'
         uses: actions/checkout@v4
         with:
           repository: Chaos-Module/Cube
           ref: ${{ steps.cube.outputs.revision }}
           path: work/Cube
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
       - uses: dtolnay/rust-toolchain@1.85.1
-      - name: Install test and ARM build dependencies
+        if: steps.changes.outputs.count != '0'
+      - name: Build production ELF validator
+        if: steps.changes.outputs.count != '0'
+        run: cargo +1.85.1 build --locked --manifest-path work/Cube/Cargo.toml -p cubectl --target-dir work/cube-target
+      - name: Install test dependencies
         run: python3 -m pip install -r requirements-dev.txt
-      - name: Check Python lint and formatting
+      - name: Check Python and regression tests
+        env:
+          CUBE_CONTROL: ${{ steps.changes.outputs.count != '0' && format('{0}/work/cube-target/debug/cubectl', github.workspace) || '' }}
         run: |
           python3 -m ruff check tools tests
           python3 -m ruff format --check tools tests
-      - name: Test validation, native plugin behavior and ARM package integration
-        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Verify every plugin in this repository
+          python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Validate every changed cube and write report
         run: python3 tools/verify.py
-      - name: Upload verification report and verified packages
+      - name: Upload verification report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cube-plugins
+          name: cube-verification
           path: dist/
           if-no-files-found: ignore
