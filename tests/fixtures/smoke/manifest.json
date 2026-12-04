@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "smoke",
+  "name": "测试功能",
+  "version": "1.0.0",
+  "version_code": 1,
+  "abi": 1,
+  "target": "band10pro-3.101.043",
+  "permissions": "full",
+  "icon": "icon.bin",
+  "module": "module.ko"
+}

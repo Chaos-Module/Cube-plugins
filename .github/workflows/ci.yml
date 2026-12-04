@@ -1,0 +1,54 @@
+name: Cube Plugins CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugins-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read pinned Cube revision
+        id: cube
+        run: echo "revision=$(cat .cube-revision)" >> "$GITHUB_OUTPUT"
+      - name: Check out Cube SDK and production validators
+        uses: actions/checkout@v4
+        with:
+          repository: Chaos-Module/Cube
+          ref: ${{ steps.cube.outputs.revision }}
+          path: work/Cube
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: dtolnay/rust-toolchain@1.85.1
+      - name: Install test and ARM build dependencies
+        run: python3 -m pip install -r requirements-dev.txt
+      - name: Check Python lint and formatting
+        run: |
+          python3 -m ruff check tools tests
+          python3 -m ruff format --check tools tests
+      - name: Test validation, native plugin behavior and ARM package integration
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Verify every plugin in this repository
+        run: python3 tools/verify.py
+      - name: Upload verification report and verified packages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cube-plugins
+          path: dist/
+          if-no-files-found: ignore
