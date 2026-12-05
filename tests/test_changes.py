@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -149,7 +150,7 @@ class ChangesTests(unittest.TestCase):
         self.assertEqual(result[1]["status"], "no changed cubes")
         self.assertEqual(result[1]["results"], [])
 
-    def run_verifier(self, selected):
+    def run_verifier(self, selected, *, github_summary=False):
         manifest = self.repo / "changes.json"
         manifest.write_text(json.dumps(selected))
         output = self.repo / "report"
@@ -157,10 +158,58 @@ class ChangesTests(unittest.TestCase):
             mock.patch.object(verify, "ROOT", self.repo),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            status = verify.main(
-                ["--changes", str(manifest), "--output", str(output), "--control", "/unused"]
-            )
+            arguments = [
+                "--changes",
+                str(manifest),
+                "--output",
+                str(output),
+                "--control",
+                "/unused",
+            ]
+            if github_summary:
+                arguments.append("--github-summary")
+            status = verify.main(arguments)
         return status, json.loads((output / "verification.json").read_text())
+
+    def test_test_runs_do_not_pollute_the_real_job_summary(self):
+        summary = self.repo / "real-job-summary.md"
+        summary.write_text("Existing job summary\n")
+        with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+            self.run_verifier(self.push(self.base, self.base))
+            self.write(PATH, archive())
+            head = self.save()
+            with mock.patch.object(verify, "verify_elf"):
+                self.run_verifier(self.push(self.base, head))
+        self.assertEqual(summary.read_text(), "Existing job summary\n")
+
+    def test_explicit_summary_contains_only_this_verification_run(self):
+        summary = self.repo / "job-summary.md"
+        self.write(PATH, archive())
+        head = self.save()
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}),
+            mock.patch.object(verify, "verify_elf"),
+        ):
+            status, _ = self.run_verifier(self.push(self.base, head), github_summary=True)
+        self.assertEqual(status, 0)
+        text = summary.read_text()
+        self.assertEqual(text.count("## Changed Cube packages"), 1)
+        self.assertIn("checked **1**", text)
+        self.assertIn(PATH, text)
+        self.assertNotIn("broken.cube", text)
+        self.assertNotIn(self.old, text)
+
+    def test_failed_real_validation_still_publishes_one_summary(self):
+        summary = self.repo / "job-summary.md"
+        self.write(PATH, b"invalid real upload" * 3)
+        head = self.save()
+        with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}):
+            status, _ = self.run_verifier(self.push(self.base, head), github_summary=True)
+        self.assertEqual(status, 1)
+        text = summary.read_text()
+        self.assertEqual(text.count("## Changed Cube packages"), 1)
+        self.assertIn("Result: **failed**", text)
+        self.assertIn(PATH, text)
 
     def test_checks_all_changed_packages_and_collects_each_failure(self):
         self.write(PATH, archive())

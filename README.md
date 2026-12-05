@@ -44,6 +44,7 @@ CI 从指定 head 的 Git blob 读取文件，不受工作区未提交文件或 
 
 每个变动包均会得到独立结果，一个包失败后继续检查其余包，最后统一返回失败。
 Actions Summary 和 `cube-verification` artifact 中提供 `verification.json`、`verification.md`。
+正式校验步骤通过 `--github-summary` 写入 Actions 摘要；回归测试和普通本地调用只生成报告文件。
 PR 审核和合并由维护者完成。
 
 ## 本地运行

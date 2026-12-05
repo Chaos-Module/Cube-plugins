@@ -38,6 +38,11 @@ def main(argv=None):
         default=Path(os.environ.get("CUBE_CONTROL") or ROOT / "work/cube-target/debug/cubectl"),
     )
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument(
+        "--github-summary",
+        action="store_true",
+        help="publish this verification run to GITHUB_STEP_SUMMARY (CI validation step only)",
+    )
     args = parser.parse_args(argv)
     selected = json.loads(args.changes.read_text())
     report = {
@@ -85,7 +90,7 @@ def main(argv=None):
         rows.append(f"| {escaped} | {item['status']} |")
     summary = "\n".join(rows) + "\n"
     (args.output / "verification.md").write_text(summary)
-    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+    if args.github_summary and (path := os.environ.get("GITHUB_STEP_SUMMARY")):
         with open(path, "a") as stream:
             stream.write(summary)
     return 1 if report["status"] == "failed" else 0
